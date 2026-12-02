@@ -249,6 +249,15 @@ def strip(values, width_nm, *, h=150, xlabel="x [nm]", on=UI.FG,
     정확히 그 자리에 선다.
     """
     v = np.asarray(values, float)
+    # [14 차 보완 126 번] 빈 배열이면 `v.min()` 이 ValueError 로 터졌다.
+    # 같은 모듈의 `bossung` 은 그릴 자료가 없을 때 안내문을 그려 돌려주는데
+    # 이것만 예외를 던졌다. 형제 함수 사이의 비대칭이고, 화면에서는 그림
+    # 하나가 아니라 **앱 전체**가 멈춘다. bossung 과 같은 규약으로 맞춘다.
+    if v.size == 0 or not np.any(np.isfinite(v)):
+        return _open(h) + (
+            f'<text x="{W / 2}" y="{h / 2}" fill="{UI.MUTED}" '
+            f'font-family="{_SANS}" font-size="17" text-anchor="middle">'
+            f'그릴 자료가 없습니다</text></svg>')
     # numpy 2 에서 ndarray.ptp() 가 사라졌다. np.ptp 를 쓴다.
     rng = float(np.ptp(v))
     v = (v - v.min()) / (rng if rng else 1.0)
@@ -299,35 +308,62 @@ def strip(values, width_nm, *, h=150, xlabel="x [nm]", on=UI.FG,
     return _open(h) + "".join(p) + "</svg>"
 
 
-def bossung(dz, doses, cd, target, tol, *, h=360, highlight=None):
+def bossung(dz, doses, cd, target, tol_nm, *, h=360,
+            highlight=None):
     """노광량별 CD 대 초점. 규격 띠와 함께 그린다.
 
     `cd` 는 (노광량, 초점) 모양이다. 선이 많으면 읽을 수 없으므로 다섯 개만
-    고르고 가운데(목표 노광량)를 진하게 한다.
+    고르고 **목표 노광량** 행을 진하게 한다.
+
+    `doses` 는 **상대 노광량**(E / E_op)이고 `tol_nm` 은 **nm** 이다.
+    목표 행을 1.0 에 가장 가까운 값으로 찾는다.
+
+    [14 차 보완 125 번] 이름이 `tol` 이었다. `process.process_window` 와
+    `splitting` 은 같은 이름으로 **비율**을 받으므로, 같은 이름이 두 단위
+    로 쓰이고 있었다. 호출부가 `target * cd_tol` 로 변환하고 있어 값은
+    맞았지만, 이름이 단위를 말하지 않으면 섞인다. 단위를 이름에 넣는다.
+
+    [14 차 보완 119 번] 예전에는 `doses` 를 인자로 받아 놓고 **쓰지 않고**,
+    진하게 그릴 행을 `nd // 2` 로 고정한 뒤 그것을 '목표 노광량' 이라고
+    주장했다. 분할 수가 홀수이고 범위가 대칭일 때만 참인 주장이다. 초점
+    축은 `process.centered_focus_grid` 가 홀수를 **강제**하는데 노광 축에는
+    그런 보장이 없고, GUI 선택지가 전부 홀수라는 **사실에만** 기대고
+    있었다. 실측 : nd=4 면 진한 행이 2 번인데 목표 행은 1 번이고, nd=6 이면
+    3 번 대 2 번이다. 숫자 검사로는 안 걸린다. 그림에 적히는 것은 목표 CD 와
+    공차뿐이고 그 둘은 어느 행을 진하게 칠하든 같다.
     """
     dz = np.asarray(dz, float)
     cd = np.asarray(cd, float)
     nd = cd.shape[0]
+    dr = np.asarray(doses, float).ravel()
+    # 상대 노광량이 행 수와 맞을 때만 쓴다. 모양이 어긋나면 옛 거동으로
+    # 되돌리되, 그 사실을 그림에 적는다(조용히 틀린 주장을 하지 않는다).
+    if dr.size == nd and nd > 0 and np.all(np.isfinite(dr)):
+        i_mid = int(np.argmin(np.abs(dr - 1.0)))
+        mid_note = ""
+    else:
+        i_mid = nd // 2
+        mid_note = " · 목표 행 미확인"
     finite = cd[np.isfinite(cd)]
     if finite.size == 0:
         return _open(h) + (f'<text x="{W/2}" y="{h/2}" fill="{UI.MUTED}" '
                            f'font-family="{_SANS}" font-size="17" '
                            f'text-anchor="middle">그릴 자료가 없습니다</text></svg>')
-    ylo = min(float(np.min(finite)), target - tol * 2.2)
-    yhi = max(float(np.max(finite)), target + tol * 2.2)
+    ylo = min(float(np.min(finite)), target - tol_nm * 2.2)
+    yhi = max(float(np.max(finite)), target + tol_nm * 2.2)
     p, X, Y, (l, r, t, b) = _frame(h, float(dz.min()), float(dz.max()),
                                    ylo, yhi, "Defocus [nm]", "CD [nm]")
     # 규격 띠
-    p.insert(0, f'<rect x="{l}" y="{Y(target + tol):.1f}" width="{r - l}" '
-                f'height="{abs(Y(target - tol) - Y(target + tol)):.1f}" '
+    p.insert(0, f'<rect x="{l}" y="{Y(target + tol_nm):.1f}" width="{r - l}" '
+                f'height="{abs(Y(target - tol_nm) - Y(target + tol_nm)):.1f}" '
                 f'fill="{UI.SPEC}" opacity=".14"/>')
-    for v in (target - tol, target + tol):
+    for v in (target - tol_nm, target + tol_nm):
         p.append(f'<line x1="{l}" y1="{Y(v):.1f}" x2="{r}" y2="{Y(v):.1f}" '
                  f'stroke="{UI.SPEC}" stroke-width="1.2" '
                  f'stroke-dasharray="4 4" opacity=".7"/>')
-    idx = sorted({0, nd // 4, nd // 2, 3 * nd // 4, nd - 1})
+    idx = sorted({0, nd // 4, i_mid, 3 * nd // 4, nd - 1})
     for di in idx:
-        mid = di == nd // 2
+        mid = di == i_mid
         col = UI.BEAM if mid else UI.FG
         op = "1" if mid else ".30"
         pts, run = [], []
@@ -349,7 +385,7 @@ def bossung(dz, doses, cd, target, tol, *, h=360, highlight=None):
                  f'stroke-width="1.4" stroke-dasharray="3 4"/>')
     p.append(f'<text x="{r}" y="{t + 14}" fill="{UI.MUTED}" '
              f'font-family="{_FONT}" font-size="14" text-anchor="end">'
-             f'규격 ±{tol:.0f} nm · 목표 {target:.1f} nm</text>')
+             f'규격 ±{tol_nm:.0f} nm · 목표 {target:.1f} nm{mid_note}</text>')
     return _open(h) + "".join(p) + "</svg>"
 
 

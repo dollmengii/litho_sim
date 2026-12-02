@@ -129,7 +129,7 @@ def confusion_set(base: DS.SampleSpec,
                   n: int = 16,
                   vary: tuple[str, ...] = ("defocus", "flare", "msd_nm", "blur_nm"),
                   ranges: dict | None = None,
-                  tol: float = 0.005,
+                  tol_frac: float = 0.005,
                   seed: int = 0,
                   max_tries: int = 400) -> list[DS.SampleSpec]:
     """관측 선폭이 같아지도록 Dose 를 맞춘 조건 묶음을 만든다.
@@ -138,7 +138,7 @@ def confusion_set(base: DS.SampleSpec,
     ----
     1. vary 에 준 변수들을 무작위로 뽑는다.
     2. 그 조건에서 목표 CD 를 만드는 Dose 를 역산한다(dose-to-size).
-    3. 역산이 성공하고 실제 CD 가 목표에 tol 이내로 맞으면 채택한다.
+    3. 역산이 성공하고 실제 CD 가 목표에 tol_frac 이내로 맞으면 채택한다.
 
     결과는 '결정론적 선폭만 보면 구별되지 않는' 조건들의 묶음이다.
     프로파일 전체나 LER 까지 보면 구별되는지가 12주차 평가 대상이 된다.
@@ -146,7 +146,9 @@ def confusion_set(base: DS.SampleSpec,
     Parameters
     ----------
     target_cd : 맞출 선폭. None 이면 base 의 duty*pitch.
-    tol : 목표 대비 허용 상대오차.
+    tol_frac : 목표 대비 허용 **상대**오차. [14 차 보완 125 번] 이름이
+        `tol` 이었다. `charts.bossung` 이 같은 이름으로 nm 를 받으므로
+        같은 이름이 두 단위로 쓰이고 있었다. 단위를 이름에 넣는다.
     """
     rng = np.random.default_rng(seed)
     rng_default = {
@@ -198,7 +200,7 @@ def confusion_set(base: DS.SampleSpec,
         r = RS.extract_cd(g.x, i_focus * e_op, sp.threshold, max_width=sp.pitch)
         if not r["formed"] or not np.isfinite(r["cd"]):
             continue
-        if abs(r["cd"] - target) / target > tol:
+        if abs(r["cd"] - target) / target > tol_frac:
             continue
 
         # [중요] dataset.make_sample 은 노광량을 '최적 초점' 에서 다시 보정한

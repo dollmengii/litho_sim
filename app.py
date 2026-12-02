@@ -371,7 +371,23 @@ with _grp("조명 조건"):
     else:
         pole_offset, pole_radius = 0.0, 0.15
     source_shape = SRC_CHOICES[src_type][CONST]
-    n_src = st.select_slider("광원 샘플링 격자", [21, 31, 41, 51], value=31)
+    # [14차 보완 122 번] 이 슬라이더는 **환형 조명에서만** 결과를 바꾼다.
+    # conventional·dipole·quadrupole 은 영역 분해 정확 구적 경로를 타고
+    # 그 경로는 n_source_grid 를 쓰지 않는다(n_gauss 를 쓴다). 전에는
+    # 네 형상에서 모두 띄워 놓았으므로 기본 설정에서 슬라이더를 움직여도
+    # 아무 일도 일어나지 않았고, 그 사실이 화면 어디에도 없었다.
+    # 실측 : 21/31/51 에서 상 합의 폭이 conventional·dipole·quadrupole 은
+    # 0, annular 만 5.75 다. 회귀 46 번이 매 회차 재측정한다.
+    if source_shape == IM.SOURCE_ANNULAR:
+        n_src = st.select_slider("광원 샘플링 격자", [21, 31, 41, 51],
+                                 value=31)
+        st.caption("환형 조명은 지금 Abbe 격자 적분으로 계산함. 격자를 "
+                   "올리면 정확값에 가까워지지만 느려짐 (31 에서 상대오차 "
+                   "약 1.8e-03)")
+    else:
+        n_src = 31
+        st.caption("이 형상은 영역 분해 정확 구적으로 계산하므로 광원 "
+                   "샘플링 격자가 필요 없음 (환형에서만 뜸)")
 
 with _grp("편광 (10주차)"):
     pol_label = st.radio("입사 편광", list(POL_CHOICES), index=0)
@@ -634,7 +650,12 @@ if nav == "마스크 패턴":
         h=270, xlabel="x [nm]", ylabel="투과율 |t|²", ylo=-0.05,
     ), unsafe_allow_html=True)
     st.markdown(CH.strip(
-        _t, sim_grid.field_width, h=150,
+        # [14차 보완 117 번] 투과율을 그대로 넘기면 **빛이 통하는 쪽**이
+        # 검게 칠해진다. `strip` 은 값이 큰 칸을 진하게 칠하기 때문이다.
+        # 마스크를 위에서 보면 크롬(차단)이 검으므로 뒤집어 넘긴다.
+        # 같은 함수를 쓰는 아래 '현상 후 남은 레지스트' 패널은 남은 것이
+        # 1 이라 그대로가 맞다. 그래서 여기만 고친다.
+        1.0 - _t, sim_grid.field_width, h=150,
         # [13차 보완 99 번] 예전 matplotlib 판은 같은 1 차원 단면을 y 로
         # 복제해 2 차원 그림으로 띄웠다. 그래서 y 축이 있었지만 거기에는
         # 아무 정보도 없었다. 띠로 바꾸면서 y 축이 사라졌으므로, 라벨이
@@ -805,7 +826,10 @@ if nav == "공정 윈도":
                 )
 
             st.markdown(CH.bossung(
-                res["dz"], res["doses"], res["cd"],
+                # [14차 보완 119 번] **상대** 노광량을 넘긴다. bossung 이
+                # 진하게 그릴 '목표 노광량' 행을 1.0 에 가장 가까운 값으로
+                # 찾기 때문이다. 아래 window_map 도 같은 단위를 쓴다.
+                res["dz"], res["doses"] / res["e_op"], res["cd"],
                 res["target"], res["target"] * cd_tol,
                 h=360, highlight=defocus,
             ), unsafe_allow_html=True)

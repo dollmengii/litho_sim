@@ -78,6 +78,18 @@ POL_TM = "TM"                  # 선에 수직 (x 편광)
 POL_UNPOLARIZED = "unpolarized"  # TE/TM 광강도의 산술 평균
 
 POLARIZATIONS = (POL_SCALAR, POL_TE, POL_TM, POL_UNPOLARIZED)
+#: [14 차 보완 120 번] 광원 형상의 허용값. 이 목록이 없어서 `source_shape`
+#: 만 검증을 안 받고 있었다. `polarization` 과 `mask_type` 은 둘 다
+#: ValueError 로 막는데 광원만 `source_points` 의 else 분기로 조용히
+#: 흘러들어 conventional/annular 가 되었다. 'Annular' 처럼 대문자로
+#: 적으면 사용자가 고른 것과 다른 조명으로 계산되고도 숫자는 정상으로
+#: 보인다.
+SOURCE_SHAPES = (SOURCE_CONVENTIONAL, SOURCE_ANNULAR,
+                 SOURCE_DIPOLE, SOURCE_QUADRUPOLE)
+#: 광원 적분 경로의 허용값. [14 차 보완 124 번] 이 목록이 없어서
+#: `"exact"` 처럼 **정확 경로를 강제하는 뜻으로 읽히는 오타**가 조용히
+#: Abbe 로 떨어졌다.
+SOURCE_INTEGRATIONS = ("auto", "abbe")
 
 
 def source_points(
@@ -379,6 +391,12 @@ def aerial_image(
               불가능한 조명 형상에서는 Abbe 합산으로 되돌아간다. 기본값.
     "abbe"  : 항상 Abbe 광원 합산. 독립 구현 대조와 수렴 연구에 쓴다.
 
+    이 둘뿐이다. [14 차 보완 124 번] 전에는 모르는 값을 막지 않았고
+    `if source_integration == "auto" and _exact_ok` 로만 걸러서, 아닌 값은
+    전부 Abbe 로 떨어졌다. 특히 **`"exact"` 라고 적으면** 정확 경로를
+    강제하는 뜻으로 읽히는데 실제로는 그 반대인 Abbe 가 돌았다. 정확
+    경로를 강제하려면 `hopkins.aerial_image_exact` 를 직접 부른다.
+
     Parameters
     ----------
     mask : 마스크 투과 진폭 (complex128), shape (grid.n_points,)
@@ -415,6 +433,14 @@ def aerial_image(
         )
     if polarization not in POLARIZATIONS:
         raise ValueError(f"polarization 은 {POLARIZATIONS} 중 하나여야 합니다.")
+    if source_shape not in SOURCE_SHAPES:
+        raise ValueError(f"source_shape 은 {SOURCE_SHAPES} 중 하나여야 합니다.")
+    if source_integration not in SOURCE_INTEGRATIONS:
+        raise ValueError(
+            f"source_integration 은 {SOURCE_INTEGRATIONS} 중 하나여야 "
+            f"합니다. 받은 값 {source_integration!r}. 모르는 값을 그냥 "
+            "흘리면 Abbe 로 떨어집니다. 정확 경로를 강제하려면 "
+            "hopkins.aerial_image_exact 를 직접 부르십시오.")
     # [10주차 보정] sigma_in >= sigma_out 은 폭이 0 이하인 환형이므로 광원
     # 면적이 0 이고 물리적으로 정의되지 않는다. 기존에는 source_points /
     # source_quadrature 안에서 조용히 sigma_in = 0 으로 되돌렸는데, 그러면
@@ -457,8 +483,27 @@ def aerial_image(
     # (n_source_grid=31)에서 대비에 2.4 % 오차가 남았다. 영역 분해는 그
     # 불연속을 적분 영역의 경계로 옮겨 1e-7 수준까지 내려간다. 비용은 약
     # 4 배이지만, 같은 정확도를 Abbe 로 얻으려면 500 배 이상 느리다.
-    # 쌍극·사극 조명은 경계 원의 중심이 x 축을 벗어나 이 분해가 성립하지
-    # 않으므로 Abbe 경로를 그대로 쓴다.
+    # [14 차 보완 121 번 — 주석 정정] 여기에는 "쌍극·사극 조명은 경계 원의
+    # 중심이 x 축을 벗어나 이 분해가 성립하지 않으므로 Abbe 경로를 그대로
+    # 쓴다" 고 적혀 있었다. **코드와 반대다.** 아래 `_exact_ok` 는
+    # 쌍극·사극을 포함하며(`hopkins` 가 극 원 단위로 분해한다), 환형만
+    # 빠진다. 환형은 안쪽 경계가 하나 더 생겨 분해가 길어진다.
+    # 실측으로 확인한 쪽은 코드다. `n_source_grid` 를 21/31/51 로 바꿔
+    # 상 합을 재면 conventional·dipole·quadrupole 은 폭 0(정확 경로라
+    # 광원 격자를 안 쓴다), annular 만 폭 5.75 로 움직인다.
+    # 회귀 46 번이 매 회차 재측정한다.
+    #
+    # [남은 것 — 122 번] 환형만 정확 경로에서 빠져 있다. `hopkins` 가
+    # 환형을 못 하는 것이 아니다. 고해상도 Abbe 와 대조하면 환형도
+    # 1.92e-14 로 맞는다(얇은 환을 위한 구적점 증설까지 들어 있다). 즉
+    # 지금의 제외는 **구현의 한계가 아니라 선택**이고, 그 선택의 대가로
+    # 환형만 n_source_grid 에 의존하며 31 에서 상대오차 1.8e-03 이다.
+    # 바꾸지 않은 **이유는 없다.** 처음에는 "학습 데이터가 환형 표본을
+    # 옛 Abbe 경로로 생성했으므로 데이터를 다시 생성할 때 함께 바꿔야
+    # 한다" 고 적었는데 틀렸다. `campaign.DISCRETE_ARMS` 의 조명은
+    # conventional 과 dipole 둘뿐이라 **환형 표본은 데이터에 하나도
+    # 없고**, 추천기는 관측되지 않은 범주 수준을 거부하므로 환형은 후보로
+    # 나올 수조차 없다. 재생성 비용은 0 이다. 15 주차 과제로 둔다.
     _exact_ok = (source_shape == SOURCE_CONVENTIONAL and sigma_out > 0.0) or \
         (source_shape in (SOURCE_DIPOLE, SOURCE_QUADRUPOLE) and pole_radius > 0.0)
     if source_integration == "auto" and _exact_ok:
@@ -594,10 +639,30 @@ def polarization_factor(na: float, pitch: float, wavelength: float,
     ±1 차광이 pupil 양단에 놓이는 2광선 조건에서 두 광선 사이각은 2*theta,
     sin(theta) = lambda / (2 * n_img * pitch) 이다. TE 는 전기장이 평행하여
     계수 1, TM 은 cos(2*theta) 이다.
+
+    [14 차 보완 123 번] `na` 를 **받아 놓고 쓰지 않았다.** 위 식에 NA 가
+    안 들어가는 것은 맞지만, 식이 서는 **전제**에는 들어간다. 두 광선이
+    pupil 에 담겨야 2광선 간섭이 성립한다. 두 광선은 pupil 중심에 대해
+    `+-sin(theta)` 에 대칭으로 놓이고 pupil 은 `|sin| <= na / n_img` 까지
+    받으므로, 조건은 **`sin_t <= na / n_img`** 다. 담기지 않으면 광선이
+    하나뿐이어서 대비가 0 이고 이 계수는 뜻이 없다. 그런데 전에는 NA 를
+    아무 값으로 넣어도 같은 수가 나왔다. 호출하는 쪽은 NA 가 반영된다고
+    믿는다. 그래서 식을 바꾸지 않고 **전제를 검사**한다. `sin_t > 1` 에서
+    이미 NaN 을 돌려주던 것과 같은 방식이다.
+
+    [처음에 틀린 가드를 넣었다] `lambda / (na * pitch) <= 1` 로 적었는데
+    그것은 **축상 조명**의 포획 조건이다. 축외 조명을 쓰면 0 차와 -1 차를
+    대칭으로 놓아 같은 NA 로 피치를 절반까지 내릴 수 있고(`lambda /
+    (2 * na)`), 이 함수의 2광선 조건이 바로 그 배치다. `validate_w10`
+    Case 2 가 피치 80 nm 를 h = lambda/(2*NA*pitch) 광원점으로 재고 있어
+    즉시 걸렸다. 축상 조건으로 가드를 걸면 그 자리가 NaN 이 된다.
+    해상 한계는 lambda/(2*NA) = 71.5 nm (193 nm · NA 1.35) 다.
     """
     sin_t = wavelength / (2.0 * n_img * pitch)
     if sin_t > 1.0:
         return float("nan")
+    if na <= 0.0 or sin_t > na / n_img:
+        return float("nan")      # 두 광선이 pupil 밖 : 2광선 조건이 아니다
     two_t = 2.0 * np.arcsin(sin_t)
     if polarization == POL_TE:
         return 1.0

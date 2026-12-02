@@ -28,6 +28,28 @@ import numpy as np
 
 TONE_BRIGHT = "bright"  # 광강도가 높은 영역이 feature
 TONE_DARK = "dark"      # 광강도가 낮은 영역이 feature
+#: [14 차 보완 124 번] 허용값 목록. 이 목록이 없어서 `tone` 만 검증을 안
+#: 받고 있었다. `polarization`·`source_shape`·`mask_type`·`polarity` 는 모두
+#: 막는데 `tone` 만 그냥 흘렀다. 더 나쁜 것은 **떨어지는 방향**이다.
+#: `if tone == TONE_BRIGHT: ... else: ...` 이므로 'Bright' 나 'BRIGHT' 같은
+#: 오타가 조용히 **dark 톤**이 된다. 즉 뜻한 것의 반대가 나온다. 이 축은
+#: 115 번(마스크 극성 x 레지스트 톤)과 117 번이 다룬 그 축이고, 프로젝트
+#: 에서 가장 뒤집히기 쉬운 자리다.
+TONES = (TONE_BRIGHT, TONE_DARK)
+#: 경계 보간 방식. [14 차 보완 124 번] 이것도 검증을 안 받고 있었다.
+#: `if interp == "spectral" and len(x) > 4` 이므로 오타는 조용히 선형
+#: 보간으로 떨어진다. 톤처럼 뒤집히지는 않지만 정확도가 조용히 내려간다.
+INTERPS = ("spectral", "linear")
+
+
+def check_tone(tone: str) -> str:
+    """`tone` 이 허용값인지 확인하고 그대로 돌려준다."""
+    if tone not in TONES:
+        raise ValueError(
+            f"tone 은 {TONES} 중 하나여야 합니다. 받은 값 {tone!r}. "
+            "모르는 값을 그냥 흘리면 dark 톤으로 떨어져 뜻한 것의 반대가 "
+            "나옵니다.")
+    return tone
 
 
 def apply_dose(intensity: np.ndarray, dose: float, dose_ref: float = 1.0) -> np.ndarray:
@@ -39,6 +61,7 @@ def apply_dose(intensity: np.ndarray, dose: float, dose_ref: float = 1.0) -> np.
 
 def resist_profile(intensity: np.ndarray, threshold: float, tone: str = TONE_BRIGHT) -> np.ndarray:
     """현상 후 잔존 여부를 0/1 로 반환한다."""
+    check_tone(tone)
     if tone == TONE_BRIGHT:
         return (intensity >= threshold).astype(float)
     return (intensity < threshold).astype(float)
@@ -261,6 +284,11 @@ def extract_cd(
     -------
     dict -- cd, left_edge, right_edge, nils, formed
     """
+    check_tone(tone)
+    if interp not in INTERPS:
+        raise ValueError(
+            f"interp 은 {INTERPS} 중 하나여야 합니다. 받은 값 {interp!r}. "
+            "모르는 값을 그냥 흘리면 선형 보간으로 떨어집니다.")
     g = intensity - threshold if tone == TONE_BRIGHT else threshold - intensity
     i_center = len(x) // 2
 
@@ -359,6 +387,7 @@ def cd_vs_dose(
     않았다. 호출부가 없는 함수였으나, 그대로 두면 이후 작업에서 병합을
     감지하지 못한 채 사용될 수 있으므로 다른 경로와 동일하게 맞췄다.
     """
+    check_tone(tone)
     return np.array(
         [
             extract_cd(x, apply_dose(intensity, d), threshold, tone,

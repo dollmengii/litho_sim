@@ -101,6 +101,28 @@ def grep_result(log_path: str) -> str:
     return ""
 
 
+DOC_FILES = ("README.md", "실행방법.txt", "VERIFICATION_LIMITS.md")
+
+
+def doc_totals(files=DOC_FILES) -> list[tuple[str, int]]:
+    """문서가 적어 둔 회귀 총계 표식을 전부 거둔다. [(파일, 수), ...]
+
+    **기계가 읽는 표식만** 센다(`REGRESSION_TOTAL=<수>`). 산문에서 숫자를
+    긁으면 과거 이력이 현재 값으로 잡힌다 -- 7 차 보완 37 번에서 실제로
+    그랬다. 그래서 이력에는 표식을 달지 않고, 현재 값에만 단다.
+    """
+    out: list[tuple[str, int]] = []
+    for fn in files:
+        try:
+            with open(fn, encoding="utf-8") as fh:
+                body = fh.read()
+        except OSError:
+            continue
+        out += [(fn, int(v))
+                for v in re.findall(r"REGRESSION_TOTAL=(\d+)", body)]
+    return out
+
+
 def count_cases(note: str) -> tuple[int, int]:
     """요약 줄에서 '결과: p/t 통과' 를 뽑는다. 없으면 (0, 0).
 
@@ -183,10 +205,34 @@ def main() -> int:
         # 찍어 51 개가 0 으로 들어갔다.
         if t == 0 and name.startswith("validate") and "common" not in name:
             silent.append(name)
+    # [14 차 보완 118 번] 예전에는 여기서 합계를 인쇄하고 "문서에 적힌 수와
+    # 대조할 것" 이라고 **사람에게 넘겼다.** 한편 claims.py 의 총계 검사는
+    # 문서 세 곳이 서로 같은 수를 말하는지만 보므로, 세 곳이 **똑같이
+    # 틀리면** 통과한다. 그 사이에 아무도 없는 구간이 있었고, 실제로 넉 주
+    # 동안 595(실제 594)를 들고 있었다. 실측 합계를 아는 것은 여기뿐이므로
+    # 대조도 여기서 한다. claims.py 로 옮기면 회귀 전체를 다시 돌려야 해서
+    # (약 55 분) 4 초짜리 정합성 검사가 아니게 된다.
+    doc_total = []
     if ct:
-        print(f"\n  회귀 케이스 합계 {cp}/{ct} 통과 "
-              f"(문서에 적힌 수와 대조할 것 : README·실행방법·"
-              f"VERIFICATION_LIMITS)")
+        print(f"\n  회귀 케이스 합계 {cp}/{ct} 통과")
+        doc_total = doc_totals()
+        marked = sorted({v for _, v in doc_total})
+        if not doc_total:
+            print("  [실패] 문서 어디에도 'REGRESSION_TOTAL=<수>' 표식이 없다.")
+        elif marked != [ct]:
+            print(f"  [실패] 문서의 표식과 실측 합계가 다르다 : 실측 {ct}, "
+                  f"문서 {marked}")
+            for fn, v in doc_total:
+                if v != ct:
+                    print(f"    - {fn} : {v}")
+            print("    문서를 현재 값으로 고치거나, 늘어난 사례가 의도한")
+            print("    것인지 먼저 볼 것. 세 곳이 똑같이 틀리면 claims 는")
+            print("    통과하므로 여기서만 걸린다(118 번).")
+        else:
+            print(f"  문서 표식과 일치한다 (REGRESSION_TOTAL={ct}, "
+                  f"{len(doc_total)} 곳).")
+    drift = bool(ct) and (not doc_total or sorted(
+        {v for _, v in doc_total}) != [ct])
     if silent:
         print("\n  [실패] 아래 회귀 스위트가 케이스 수를 내놓지 않았다.")
         for nm in silent:
@@ -198,13 +244,18 @@ def main() -> int:
     print(f"\n  총 {time.time() - t_all:.1f} s, 검사 {len(rows)} 개 중 "
           f"실패 {bad} 개"
           + (f", 케이스 수를 안 내놓은 스위트 {len(silent)} 개"
-             if silent else ""))
-    if bad or silent:
+             if silent else "")
+          + (", 문서 총계 드리프트 1 건" if drift else ""))
+    if bad or silent or drift:
         if bad:
             print("\n  -> 검사 실패가 있다. 해당 로그를 읽을 것.")
         if silent:
             print("\n  -> 검사는 통과했지만 케이스 수 집계가 깨졌다. 합계를")
             print("     문서와 대조할 수 없으므로 통과로 처리하지 않는다.")
+        if drift:
+            print("\n  -> 검사는 전부 통과했지만 문서가 적은 회귀 총계가")
+            print("     실측과 다르다. 패키지를 내보내면 받는 사람이 세어")
+            print("     보고 어긋나는 것을 먼저 본다. 통과로 처리하지 않는다.")
         print("     종료 코드 1 을 돌려준다.")
         return 1
     print("\n  -> 전부 0 을 돌려주었다.")

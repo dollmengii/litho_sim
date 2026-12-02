@@ -207,6 +207,7 @@ def build_table_cases(spec):
     #   lam 193 nm · NA 1.35 · n 1.44 · sigma 0.70 · duty 0.5 · 문턱 0.30
     #   격자 n_periods 6 · dx 0.25 nm · 중앙차분 +-2 nm · 노광량 고정
     from litho import grid as _G
+    from litho import hopkins as _HKC
     from litho import imaging as _IM
     from litho import mask as _MK
     from litho import resist as _RS
@@ -234,6 +235,69 @@ def build_table_cases(spec):
         cases.append((f"MEEF (피치 {_p:.0f} nm)", _doc_m, _m, 5e-3))
         cases.append((f"마스크 몫 [nm] (피치 {_p:.0f} nm, CDU 2 nm)",
                       _doc_b, float(PR.mask_budget(_m, 2.0)), 1e-2))
+
+    # --- 마스크 띠의 극성 (14주차 보완 117 번) -----------------------------
+    # 왜 넣는가 : VERIFICATION_LIMITS 117 번이 적어 둔 네 폭은 **산문에만**
+    # 있다. 회귀 44 번은 '칠한 쪽이 차단 쪽인가' 를 허용오차 2 nm 로 보므로,
+    # 숫자 자체가 낡아도 통과한다(116 번의 MEEF 표가 실제로 그랬다). 재는
+    # 값이 싸니(0.02 초) 네 폭을 표째로 묶는다.
+    #   조건 : 피치 160 nm · duty 0.68 · n_periods 8 · dx 0.5 nm
+    import re as _re117
+
+    import charts as _CH117
+    import ui as _UI117
+
+    _g117 = _G.build_grid(pitch=160.0, n_periods=8, dx_target=0.5)
+    _span117 = _CH117.W - _CH117.PAD["r"] - _CH117.PAD["l"]
+
+    def _dark_nm117(values):
+        _svg = _CH117.strip(values, _g117.field_width)
+        _px = [float(w) for w in _re117.findall(
+            rf'width="([\d.]+)" height="[\d.]+" fill="{_UI117.FG}" opacity',
+            _svg)]
+        return max(_px) * _g117.field_width / _span117 if _px else 0.0
+
+    for _pol117, _doc_old117, _doc_new117 in (("clear", 108.55, 51.45),
+                                              ("dark", 50.47, 109.53)):
+        _t117 = np.abs(_MK.line_space(_g117, duty=0.68,
+                                      polarity=_pol117)) ** 2
+        cases.append((f"마스크 띠 옛 호출 폭 [nm] ({_pol117})", _doc_old117,
+                      _dark_nm117(_t117), 1e-2))
+        cases.append((f"마스크 띠 칠한 폭 [nm] ({_pol117})", _doc_new117,
+                      _dark_nm117(1.0 - _t117), 1e-2))
+
+    # --- 광원 격자 의존성 (14주차 보완 122 번) -----------------------------
+    # 왜 넣는가 : 122 번이 "annular 만 폭 5.75" 라고 적었다. 회귀 46 번은
+    # '폭이 0 인가 / 1.0 보다 큰가' 만 보므로 5.75 가 낡아도 통과한다.
+    # 116 번의 MEEF 표가 실제로 그렇게 낡았다. 재는 값이 싸니 숫자째로 묶는다.
+    _g122 = _G.build_grid(pitch=160.0, n_periods=8, dx_target=0.5)
+    _m122 = _MK.line_space(_g122, duty=0.50, polarity="dark")
+    _kw122 = dict(wavelength=193.0, na=1.35, n_medium=1.44, sigma_out=0.70,
+                  defocus=0.0, polarization=_IM.POL_TE, n_resist=1.70,
+                  pole_offset=0.75, pole_radius=0.15, sigma_in=0.0)
+    for _sh122, _doc122 in ((_IM.SOURCE_CONVENTIONAL, 0.0),
+                            (_IM.SOURCE_DIPOLE, 0.0),
+                            (_IM.SOURCE_QUADRUPOLE, 0.0),
+                            (_IM.SOURCE_ANNULAR, 5.7539)):
+        _s122 = [float(np.sum(_IM.aerial_image(
+            _g122, _m122, source_shape=_sh122, n_source_grid=_n, **_kw122)))
+            for _n in (21, 31, 51)]
+        cases.append((f"n_source_grid 21/31/51 의 상 합 폭 ({_sh122})",
+                      _doc122, max(_s122) - min(_s122), 1e-3))
+
+    # 환형의 Abbe(31 점) 가 정확값에서 얼마나 떨어져 있는가. 122 번이
+    # 적은 1.8e-03 이 그 선택의 대가다. 이 값이 커지면 환형을 정확 경로로
+    # 옮길 근거가 커지므로, 낡은 채로 두면 판단이 낡는다.
+    _ex122 = float(np.sum(_HKC.aerial_image_exact(
+        _g122, _m122, source_shape=_IM.SOURCE_ANNULAR,
+        **{k: v for k, v in _kw122.items()
+           if k not in ("pole_offset", "pole_radius")},
+        pole_offset=0.75, pole_radius=0.15)))
+    _ab122 = float(np.sum(_IM.aerial_image(
+        _g122, _m122, source_shape=_IM.SOURCE_ANNULAR, n_source_grid=31,
+        **_kw122)))
+    cases.append(("환형 Abbe(31점) 의 정확값 대비 상대차", 1.828e-3,
+                  abs(_ab122 - _ex122) / _ex122, 1e-5))
 
     # --- 고NA 초점심도 (13주차 보완 96 번) --------------------------------
     # 이 함수들은 4주차에 들어온 뒤 9 주 동안 **시험이 하나도 없었다.**

@@ -800,9 +800,25 @@ def train_formed_classifier(d, ck: list[str], feat: list[str],
 
     Xtr, Xte, ytr, yte = train_test_split(
         X, ys, test_size=0.25, random_state=0, stratify=ys)
+    # [14 차 보완 123 번] 범주형을 직접 알려 준다. 전에는 `cat_mask` 를
+    # **인수로 받아 놓고 넘기지 않았다.** 회귀 쪽(`build_model`)은
+    # `categorical_features=cat_mask` 를 넘기면서 "연속값으로 다루면 코드
+    # 사이를 보간한다" 고 적어 두었는데, 2 단계 관문의 1 단계인 이 분류기는
+    # 그 교훈을 못 받았다. 조명 코드를 연속으로 다루면
+    # conventional < annular < dipole < quadrupole 이라는 **뜻 없는 순서**로
+    # 쪼갠다.
+    #   `feat = [ck[i] for i in vary]` 이므로 feat 는 ck 의 부분열이고,
+    #   아래 `idx` 가 feat 를 순서대로 보존하므로 X 의 열과 cat_mask 가
+    #   그대로 맞는다. 그래도 길이를 확인하고 어긋나면 넘기지 않는다.
+    _cm = np.asarray(cat_mask, dtype=bool)
     clf = HistGradientBoostingClassifier(
         max_iter=120 if quick else 400, learning_rate=0.1,
-        early_stopping=True, validation_fraction=0.15, random_state=0)
+        early_stopping=True, validation_fraction=0.15, random_state=0,
+        **({"categorical_features": _cm}
+           if _cm.size == X.shape[1] else {}))
+    if _cm.size != X.shape[1]:
+        print(f"    [주의] 범주 표시 {_cm.size} 개와 입력 열 {X.shape[1]} 개가"
+              " 어긋나 범주형을 알려 주지 못했다")
     clf.fit(Xtr, ytr)
     pr = clf.predict_proba(Xte)[:, 1]
     pred = pr >= 0.5

@@ -1359,6 +1359,16 @@ def extrap_percentile(domain: dict, feat: list[str],
     nn = np.asarray(cov.get("nn_sorted"), dtype=np.float64)
     if not ax or sub.ndim != 2 or sub.shape[0] < 10:
         return None
+    # [14 차 보완 123 번] 거리를 재는 공간이 **모형이 쓰는 공간**인지
+    # 확인한다. 전에는 `feat` 를 인수로 받아 놓고 쓰지 않아서, 번들의
+    # `coverage.axes` 가 모형의 입력 열과 갈라져도 조용히 다른 공간에서
+    # 거리를 재고 백분위를 찍었다. 축 이름이 실려 있는데 대조하지 않은
+    # 것은 74 번에서 선언을 안 해 구멍이 났던 것과 같은 모양이다.
+    #   `axes` 가 `feat` 의 부분집합이면 된다. 같을 필요는 없다 --
+    #   defocus·dose_rel 은 추천기가 격자로 훑으므로 일부러 빠진다.
+    _missing = [a for a in ax if a not in set(feat or ())]
+    if feat and _missing:
+        return None
     nn = nn[np.isfinite(nn)]
     if nn.size < 20 or float(np.mean(nn <= 0.0)) >= 0.5:
         return None

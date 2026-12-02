@@ -52,6 +52,10 @@ from scipy.ndimage import gaussian_filter
 
 from . import resist as RS
 
+#: 경계를 찾아 나가는 방향. [14 차 보완 124 번] 허용값 목록이 없어서
+#: 오타가 조용히 왼쪽으로 떨어졌다.
+SIDES = ("right", "left")
+
 HC_EV_NM = 1239.84          # 플랑크 상수 x 광속 [eV·nm]
 EV_TO_J = 1.602176634e-19   # [J/eV]
 MJ_CM2_TO_J_NM2 = 1e-17     # 1 mJ/cm^2 = 1e-3 J / 1e14 nm^2
@@ -182,6 +186,21 @@ def edge_positions(
     어긋남을 실측했다(LER 의 1/50 수준이라 결론은 바뀌지 않지만, 같은 양을
     두 방법으로 재고 있었다는 점 자체가 검증의 구멍이었다).
     """
+    # [14 차 보완 124 번] 세 선택형 인자를 전부 막는다. 전에는 하나도
+    # 안 막았고 떨어지는 방향이 전부 '반대' 였다 : `tone` 은 아래
+    # `_dark = tone != TONE_BRIGHT` 로 dark 가 되고, `side` 는
+    # `step = 1 if side == "right" else -1` 로 왼쪽이 되고, `interp` 는
+    # 선형보간이 된다. 결정론 경로(`resist.extract_cd`)와 **같은 양**을
+    # 재는 함수이므로 그쪽과 같은 규약을 쓴다.
+    RS.check_tone(tone)
+    if interp not in RS.INTERPS:
+        raise ValueError(
+            f"interp 은 {RS.INTERPS} 중 하나여야 합니다. 받은 값 "
+            f"{interp!r}. 모르는 값은 선형보간으로 떨어집니다.")
+    if side not in SIDES:
+        raise ValueError(
+            f"side 은 {SIDES} 중 하나여야 합니다. 받은 값 {side!r}. "
+            "모르는 값은 왼쪽으로 떨어집니다.")
     n_rows, n_cols = field_2d.shape
     ic = n_cols // 2
     step = 1 if side == "right" else -1

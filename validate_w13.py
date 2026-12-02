@@ -3174,6 +3174,780 @@ chk("mask_cdu" in _app43, "앱이 마스크 CDU 를 입력받는다")
 chk("PR.mask_budget(" in _app43, "앱이 마스크 몫을 예산에 넣는다")
 chk('"meef"' in _app43, "스윕 결과에 MEEF 가 담긴다")
 
+
+
+# ---------------------------------------------------------------------------
+head(44, "마스크 띠가 '막힌 쪽'을 칠하는가 (극성이 눈에 보이는가)")
+
+# 왜 이 사례가 필요한가 : 14 주차까지 '마스크 패턴' 화면은 투과율 |t|^2 을
+# 그대로 띠에 넘겼다. `strip` 은 **값이 큰 칸을 진하게** 칠하므로 빛이
+# 통하는 쪽이 검게 칠해졌다. 마스크를 위에서 보면 크롬(차단)이 검으니
+# 그림이 좌우 반대였다. 선폭 값과 상 세기는 전부 맞았고 틀린 것은 **띠의
+# 색뿐**이어서, 극성을 바꿔도 그림이 안 바뀌는 것처럼 보였다(duty 0.5 는
+# 마스크가 대칭이라 실제로 안 바뀌는 것이 맞고, 그 바람에 눈으로도 가려졌다).
+# 595 종 가운데 띠의 **색이 어느 쪽에 붙는지**를 보는 검사가 없어 조용히
+# 통과하고 있었다. 23 번 (사) 는 사각형의 **개수**만 셌다.
+import re as _re44
+
+import charts as _CH44
+import ui as _UI44
+from litho import grid as _G44, mask as _MK44
+
+_PITCH44, _DUTY44 = 160.0, 0.68
+_g44 = _G44.build_grid(pitch=_PITCH44, n_periods=8, dx_target=0.5)
+_CLEAR_W44 = _PITCH44 * _DUTY44          # 108.8 nm : clear-field 의 투과 폭
+_DARK_W44 = _PITCH44 * (1.0 - _DUTY44)   #  51.2 nm : 그 때의 차단 폭
+
+
+def _dark_nm44(values) -> float:
+    """띠에서 **진하게 칠한** 칸의 폭을 nm 로 재서 돌려준다.
+
+    그림을 눈으로 보는 대신 SVG 를 읽는다. 사각형의 x 와 width 가 그대로
+    적혀 있으므로, 칠한 칸의 폭을 재면 '어느 쪽을 칠했는가' 가 숫자로
+    나온다. 좌우 끝의 반칸은 잘려 있으니 **가장 넓은 칸**을 쓴다.
+    """
+    _svg = _CH44.strip(values, _g44.field_width)
+    _px = [float(w) for w in _re44.findall(
+        rf'width="([\d.]+)" height="[\d.]+" fill="{_UI44.FG}" opacity',
+        _svg)]
+    if not _px:
+        return 0.0
+    _span = _CH44.W - _CH44.PAD["r"] - _CH44.PAD["l"]
+    return max(_px) * _g44.field_width / _span
+
+
+_tr44 = {p: np.abs(_MK44.line_space(_g44, duty=_DUTY44, polarity=p)) ** 2
+         for p in ("clear", "dark")}
+
+# (가) 두 극성의 투과 폭이 서로 바뀐다. 이것이 안 되면 아래가 다 무의미하다.
+#      투과 폭은 '칠한 폭' 이 아니라 **값이 큰 쪽의 폭**이므로 뒤집지 않고
+#      그대로 재서 본다.
+_pass_clear44 = _dark_nm44(_tr44["clear"])
+_pass_dark44 = _dark_nm44(_tr44["dark"])
+chk(abs(_pass_clear44 - _CLEAR_W44) < 2.0,
+    "clear-field 의 투과 폭이 duty x pitch 다",
+    f"{_pass_clear44:.1f} vs {_CLEAR_W44:.1f} nm")
+chk(abs(_pass_dark44 - _DARK_W44) < 2.0,
+    "dark-field 의 투과 폭이 (1-duty) x pitch 다",
+    f"{_pass_dark44:.1f} vs {_DARK_W44:.1f} nm")
+
+# (나) 본 검사 : 화면이 넘기는 대로(1 - |t|^2) 띠를 그리면 칠한 칸이
+#      **차단** 폭이어야 한다.
+_shown_clear44 = _dark_nm44(1.0 - _tr44["clear"])
+_shown_dark44 = _dark_nm44(1.0 - _tr44["dark"])
+chk(abs(_shown_clear44 - _DARK_W44) < 2.0,
+    "clear-field : 칠한 칸이 차단 폭이다 (크롬이 검다)",
+    f"{_shown_clear44:.1f} nm — {_CLEAR_W44:.1f} 로 나오면 투과 쪽을 칠한 것이다")
+chk(abs(_shown_dark44 - _CLEAR_W44) < 2.0,
+    "dark-field : 칠한 칸이 차단 폭이다 (크롬이 검다)",
+    f"{_shown_dark44:.1f} nm — {_DARK_W44:.1f} 로 나오면 투과 쪽을 칠한 것이다")
+chk(abs(_shown_clear44 + _shown_dark44 - _PITCH44) < 4.0,
+    "두 극성의 칠한 폭을 더하면 피치다 (서로 보수다)",
+    f"{_shown_clear44:.1f} + {_shown_dark44:.1f} = "
+    f"{_shown_clear44 + _shown_dark44:.1f} vs {_PITCH44:.1f} nm")
+
+# 음성 대조 : 옛 호출(투과율을 그대로 넘기던 것)을 재현하면 위 검사가
+# 반드시 걸려야 한다. 걸리지 않으면 허용오차 2 nm 가 너무 느슨한 것이다.
+chk(abs(_pass_clear44 - _DARK_W44) > 2.0
+    and abs(_pass_dark44 - _CLEAR_W44) > 2.0,
+    "옛 호출(|t|^2 을 그대로)은 그 검사에 걸린다",
+    f"clear {_pass_clear44:.1f} / dark {_pass_dark44:.1f} nm")
+
+# (다) 화면이 실제로 뒤집어 넘기는가. 구문 나무로 본다. duty 0.5 에서는
+#      마스크가 대칭이라 (나) 가 뒤집든 말든 통과하므로, 호출부를 따로
+#      본다 -- 23 번 (가) 와 같은 방식이다.
+_strip44 = [c for c in _ast23.walk(_t23) if isinstance(c, _ast23.Call)
+            and isinstance(c.func, _ast23.Attribute)
+            and c.func.attr == "strip" and isinstance(c.func.value, _ast23.Name)
+            and c.func.value.id == "CH"]
+chk(len(_strip44) == 2, "화면이 띠를 두 곳에서 그린다 (마스크 · 현상 후)",
+    f"{len(_strip44)} 곳")
+_inv44 = [c for c in _strip44 if c.args and isinstance(c.args[0], _ast23.BinOp)
+          and isinstance(c.args[0].op, _ast23.Sub)]
+chk(len(_inv44) == 1, "그 가운데 **한 곳만** 뒤집어 넘긴다",
+    f"{len(_inv44)} 곳 — 두 곳이면 레지스트 띠까지 뒤집은 것이다")
+# 뒤집는 쪽이 마스크, 그대로 넘기는 쪽이 레지스트여야 한다. 반대로
+# 고치면 (나) 는 그대로 통과하고 현상 후 그림만 조용히 뒤집힌다.
+_plain44 = [c for c in _strip44 if c not in _inv44]
+chk(bool(_plain44) and isinstance(_plain44[0].args[0], _ast23.Name)
+    and _plain44[0].args[0].id == "profile",
+    "그대로 넘기는 쪽은 잔막(profile)이다 (남은 것이 1 이라 그대로가 맞다)")
+chk('label="마스크 (위에서 본 모습' in _txt23,
+    "마스크 띠에 '위에서 본 모습' 이라고 적혀 있다 (무엇을 칠한 그림인지)")
+
+
+
+
+# ---------------------------------------------------------------------------
+head(45, "Bossung 의 진한 선이 **목표 노광량** 행인가 (홀짝에 안 걸리는가)")
+
+# 왜 이 사례가 필요한가 : `charts.bossung` 은 `doses` 를 인자로 받아 놓고
+# **쓰지 않고**, 진하게 그릴 행을 `nd // 2` 로 고정한 뒤 그것을 '가운데(목표
+# 노광량)' 라고 주장했다. 분할 수가 홀수이고 범위가 대칭일 때만 참인 주장
+# 이다. 초점 축은 `process.centered_focus_grid` 가 홀수를 **강제**하는데
+# 노광 축에는 그 보장이 없고, GUI 선택지가 전부 홀수라는 **사실에만** 기대고
+# 있었다. 숫자 검사로는 안 걸린다. 그림에 적히는 것은 목표 CD 와 공차뿐이고
+# 그 둘은 어느 행을 진하게 칠하든 같다.
+import re as _re45
+
+import charts as _CH45
+
+_DZ45 = np.linspace(-150.0, 150.0, 7)
+
+
+def _thick_row45(nd: int) -> tuple[int, int]:
+    """(진하게 그린 행, 목표 노광량 행). 행 번호를 역추적하지 않는다.
+
+    규격 점선 두 개가 target +- tol 이므로 그 둘로 y <-> CD 아핀 변환을
+    세우고, 진한 선의 y 를 CD 로 되돌려 어느 행인지 가린다. 코드가 행을
+    고르는 방식(`nd // 2` 든 argmin 이든)을 검사가 베껴 쓰지 않는다.
+    """
+    _dr = np.linspace(0.8, 1.2, nd)                 # 상대 노광량
+    _cdrow = 90.0 + 20.0 * np.arange(nd) / (nd - 1)
+    _cd = np.repeat(_cdrow[:, None], len(_DZ45), axis=1)
+    _svg = _CH45.bossung(_DZ45, _dr, _cd, 100.0, 7.0)
+    _thick = _re45.findall(r'<polyline points="([^"]+)" fill="none" '
+                           r'stroke="[^"]+" stroke-width="2.6"', _svg)
+    if len(_thick) != 1:
+        return -1, -1
+    _y = float(_thick[0].split()[0].split(",")[1])
+    _dash = sorted(float(v) for v in _re45.findall(
+        r'<line x1="[\d.]+" y1="([\d.]+)"[^>]*stroke-dasharray="4 4"', _svg))
+    if len(_dash) != 2:
+        return -2, -2
+    _a = (_dash[0] - _dash[1]) / ((100.0 + 7.0) - (100.0 - 7.0))
+    _b = _dash[0] - _a * (100.0 + 7.0)
+    _cd_thick = (_y - _b) / _a
+    return (int(np.argmin(np.abs(_cdrow - _cd_thick))),
+            int(np.argmin(np.abs(_dr - 1.0))))
+
+
+for _nd45 in (4, 5, 6, 17, 32, 33):
+    _got45, _want45 = _thick_row45(_nd45)
+    chk(_got45 == _want45,
+        f"분할 {_nd45} 에서 진한 선이 목표 노광량 행이다",
+        f"행 {_got45} vs 목표 {_want45}")
+
+# 범위가 **비대칭**일 때도 맞는가. 추천기는 초점·노광 격자를 학습 범위로
+# 깎으므로(`clip_grid_to_domain`) 범위가 대칭이라는 보장이 없다. 12 차
+# 보완 69 번이 초점 축에서 같은 전제를 깬 적이 있다. 비대칭 범위에서는
+# 홀수 분할에서도 `nd // 2` 가 목표 행이 아니다.
+for _nd45, _lo45, _hi45 in ((5, 0.85, 1.45), (9, 0.70, 1.05),
+                            (17, 0.95, 1.40)):
+    _dr45 = np.linspace(_lo45, _hi45, _nd45)
+    _cdr45 = 90.0 + 20.0 * np.arange(_nd45) / (_nd45 - 1)
+    _svg45 = _CH45.bossung(_DZ45, _dr45,
+                           np.repeat(_cdr45[:, None], len(_DZ45), axis=1),
+                           100.0, 7.0)
+    _th45 = _re45.findall(r'<polyline points="([^"]+)" fill="none" '
+                          r'stroke="[^"]+" stroke-width="2.6"', _svg45)
+    _y45 = float(_th45[0].split()[0].split(",")[1])
+    _d45 = sorted(float(v) for v in _re45.findall(
+        r'<line x1="[\d.]+" y1="([\d.]+)"[^>]*stroke-dasharray="4 4"',
+        _svg45))
+    _a45 = (_d45[0] - _d45[1]) / 14.0
+    _b45 = _d45[0] - _a45 * 107.0
+    _got45 = int(np.argmin(np.abs(_cdr45 - (_y45 - _b45) / _a45)))
+    _want45 = int(np.argmin(np.abs(_dr45 - 1.0)))
+    chk(_got45 == _want45,
+        f"비대칭 범위 [{_lo45}, {_hi45}] 분할 {_nd45} 에서도 목표 행이다",
+        f"행 {_got45} vs 목표 {_want45} (옛 거동이면 {_nd45 // 2})")
+
+# 음성 대조 : 옛 거동(`nd // 2` 고정)이 위 비대칭 경우에서 **실제로**
+# 어긋나는가. 어긋나는 경우가 없으면 이 검사에 검출력이 없다는 뜻이다.
+# (대칭 범위의 짝수 분할은 목표가 두 행 사이에 정확히 걸려 부동소수
+# 끝자리로 갈리므로 음성 대조로 쓰지 않는다.)
+_old_wrong45 = [(nd, lo, hi) for nd, lo, hi in
+                ((5, 0.85, 1.45), (9, 0.70, 1.05), (17, 0.95, 1.40))
+                if nd // 2 != int(np.argmin(np.abs(
+                    np.linspace(lo, hi, nd) - 1.0)))]
+chk(len(_old_wrong45) == 3,
+    "음성 대조 : 옛 거동은 위 세 비대칭 경우에서 전부 어긋난다",
+    f"어긋나는 경우 {len(_old_wrong45)} / 3")
+
+# 모양이 맞지 않으면 옛 거동으로 되돌리되 **그림에 적는다**. 조용히
+# 틀린 주장을 하지 않는 것이 이 사례의 요점이다.
+_bad45 = _CH45.bossung(_DZ45, np.array([1.0, 2.0]),
+                       np.full((5, len(_DZ45)), 100.0), 100.0, 7.0)
+_ok45 = _CH45.bossung(_DZ45, np.linspace(0.8, 1.2, 5),
+                      np.full((5, len(_DZ45)), 100.0), 100.0, 7.0)
+chk("목표 행 미확인" in _bad45,
+    "doses 모양이 어긋나면 '목표 행 미확인' 을 그림에 적는다")
+chk("목표 행 미확인" not in _ok45,
+    "모양이 맞으면 그 말을 적지 않는다")
+
+# 화면이 **상대** 노광량을 넘기는가. 절대값을 넘기면 1.0 에 가까운 행이
+# 없어 목표 행 찾기가 무의미해진다. 구문 나무로 본다(23 번과 같은 방식).
+_boss45 = [c for c in _ast23.walk(_t23) if isinstance(c, _ast23.Call)
+           and isinstance(c.func, _ast23.Attribute)
+           and c.func.attr == "bossung"]
+chk(len(_boss45) == 1, "화면이 bossung 을 한 곳에서 그린다",
+    f"{len(_boss45)} 곳")
+chk(bool(_boss45) and len(_boss45[0].args) >= 2
+    and isinstance(_boss45[0].args[1], _ast23.BinOp)
+    and isinstance(_boss45[0].args[1].op, _ast23.Div),
+    "그 호출이 노광량을 **나눠서**(상대로) 넘긴다",
+    "res['doses'] / res['e_op'] 이어야 한다")
+
+
+# ---------------------------------------------------------------------------
+head(46, "'광원 샘플링 격자' 가 실제로 결과를 바꾸는 형상은 어디인가")
+
+# 왜 이 사례가 필요한가 : GUI 는 네 형상 모두에서 이 슬라이더를 띄웠는데,
+# conventional(기본값)·dipole·quadrupole 은 영역 분해 정확 구적 경로를 타고
+# 그 경로는 `n_source_grid` 를 쓰지 않는다(`n_gauss` 를 쓴다). 그래서 기본
+# 설정에서 슬라이더를 움직여도 **아무 일도 일어나지 않았고**, 그 사실이
+# 화면 어디에도 없었다. 마스크 극성(117 번)과 같은 부류다. 숫자는 전부
+# 정상으로 나온다.
+from litho import grid as _G46
+from litho import imaging as _IM46
+from litho import mask as _MK46
+from litho import process as _PR46
+
+_g46 = _G46.build_grid(pitch=160.0, n_periods=8, dx_target=0.5)
+_m46 = _MK46.line_space(_g46, duty=0.50, polarity="dark")
+_kw46 = dict(wavelength=193.0, na=1.35, n_medium=1.44, sigma_out=0.70,
+             defocus=0.0, polarization=_IM46.POL_TE, n_resist=1.70,
+             pole_offset=0.75, pole_radius=0.15)
+_spread46 = {}
+for _sh46 in _IM46.SOURCE_SHAPES:
+    _sums46 = [float(np.sum(_IM46.aerial_image(
+        _g46, _m46, source_shape=_sh46, sigma_in=0.0,
+        n_source_grid=_n, **_kw46))) for _n in (21, 31, 51)]
+    _spread46[_sh46] = max(_sums46) - min(_sums46)
+
+for _sh46 in (_IM46.SOURCE_CONVENTIONAL, _IM46.SOURCE_DIPOLE,
+              _IM46.SOURCE_QUADRUPOLE):
+    chk(_spread46[_sh46] == 0.0,
+        f"{_sh46} : n_source_grid 를 바꿔도 결과가 같다 (정확 구적 경로)",
+        f"폭 {_spread46[_sh46]:.3e}")
+chk(_spread46[_IM46.SOURCE_ANNULAR] > 1.0,
+    "annular : n_source_grid 가 결과를 바꾼다 (Abbe 격자 경로)",
+    f"폭 {_spread46[_IM46.SOURCE_ANNULAR]:.4f}")
+
+# 그러면 GUI 는 슬라이더를 **환형에서만** 띄워야 한다. 구문 나무로 본다.
+_srcsl46 = [c for c in _ast23.walk(_t23) if isinstance(c, _ast23.Call)
+            and isinstance(c.func, _ast23.Attribute)
+            and c.func.attr == "select_slider"
+            and c.args and isinstance(c.args[0], _ast23.Constant)
+            and c.args[0].value == "광원 샘플링 격자"]
+chk(len(_srcsl46) == 1, "'광원 샘플링 격자' 선택기가 한 곳에만 있다",
+    f"{len(_srcsl46)} 곳")
+chk("SOURCE_ANNULAR" in _txt23 and "격자가 필요 없음" in _txt23,
+    "환형이 아닐 때는 '필요 없음' 이라고 적는다",
+    "슬라이더만 감추고 설명을 안 하면 사라진 이유를 모른다")
+
+
+# ---------------------------------------------------------------------------
+head(47, "영역 분해 정확 구적이 네 형상 모두에서 맞는가 (문서가 반대였다)")
+
+# 왜 이 사례가 필요한가 : `hopkins.source_regions` 의 설명은 "사극 조명은
+# 극이 대각선에 있어 (영역 분해가) 해당하지 않으므로 None 을 돌려준다
+# (Abbe 경로를 써야 한다)" 였고 `imaging` 쪽 주석도 "쌍극·사극은 Abbe 경로를
+# 그대로 쓴다" 였다. **둘 다 코드와 반대다.** 코드는 사극에도 영역을
+# 돌려주고 `_exact_ok` 에 넣는다. 어느 쪽이 맞는지는 읽어서 정할 수 없으므로
+# 고해상도 Abbe 와 대조해 가린다.
+from litho import hopkins as _HK47
+
+_g47 = _G46.build_grid(pitch=160.0, n_periods=8, dx_target=0.5)
+_m47 = _MK46.line_space(_g47, duty=0.50, polarity="dark")
+_base47 = dict(wavelength=193.0, na=1.35, n_medium=1.44, sigma_out=0.70,
+               defocus=0.0, polarization=_IM46.POL_TE, n_resist=1.70)
+_CASES47 = (
+    ("conventional", dict(source_shape=_IM46.SOURCE_CONVENTIONAL,
+                          sigma_in=0.0)),
+    ("annular", dict(source_shape=_IM46.SOURCE_ANNULAR, sigma_in=0.40)),
+    ("dipole", dict(source_shape=_IM46.SOURCE_DIPOLE, pole_offset=0.75,
+                    pole_radius=0.15, sigma_in=0.0)),
+    ("quadrupole", dict(source_shape=_IM46.SOURCE_QUADRUPOLE,
+                        pole_offset=0.75, pole_radius=0.15, sigma_in=0.0)),
+)
+for _nm47, _kw in _CASES47:
+    _r47 = _HK47.compare_with_abbe(_g47, _m47, n_source_grid=301,
+                                   **_base47, **_kw)
+    chk(_r47["max_rel"] < 1e-11,
+        f"{_nm47} : 정확 구적이 고해상도 Abbe 와 기계 정밀도로 맞는다",
+        f"max_rel {_r47['max_rel']:.3e}")
+
+# 환형도 맞는다는 것이 핵심이다. 그러면 환형을 정확 경로에서 뺀 것은
+# **구현의 한계가 아니라 선택**이다. 그 선택의 대가를 숫자로 남긴다.
+_sum_ex47 = float(np.sum(_HK47.aerial_image_exact(
+    _g47, _m47, **_base47, source_shape=_IM46.SOURCE_ANNULAR, sigma_in=0.0)))
+_sum_ab47 = float(np.sum(_IM46.aerial_image(
+    _g47, _m47, **_base47, source_shape=_IM46.SOURCE_ANNULAR, sigma_in=0.0,
+    n_source_grid=31)))
+_rel47 = abs(_sum_ab47 - _sum_ex47) / _sum_ex47
+chk(5e-4 < _rel47 < 5e-3,
+    "환형의 Abbe(31점) 와 정확값의 상대차가 1e-03 수준이다",
+    f"{_rel47:.3e} — 이 값이 커지면 환형을 정확 경로로 옮길 근거가 커진다")
+_sum_conv47 = float(np.sum(_IM46.aerial_image(
+    _g47, _m47, **_base47, source_shape=_IM46.SOURCE_CONVENTIONAL,
+    sigma_in=0.0)))
+chk(abs(_sum_ex47 - _sum_conv47) / _sum_conv47 < 1e-12,
+    "sigma_in=0 인 환형의 **정확값**은 conventional 과 같다 (물리적 동일성)",
+    f"{_sum_ex47:.6f} vs {_sum_conv47:.6f}")
+
+
+# ---------------------------------------------------------------------------
+head(48, "범주 인자 셋이 **모두** 모르는 값을 막는가 (하나만 비대칭이었다)")
+
+# 왜 이 사례가 필요한가 : `polarization` 과 `mask_type` 은 ValueError 로
+# 막는데 `source_shape` 만 `source_points` 의 else 분기로 조용히 흘러
+# conventional/annular 가 되었다. 'Annular' 처럼 대문자로 적으면 사용자가
+# 고른 것과 다른 조명으로 계산되고도 숫자는 정상으로 보인다.
+_g48 = _G46.build_grid(pitch=160.0, n_periods=8, dx_target=0.5)
+_m48 = _MK46.line_space(_g48, duty=0.50, polarity="dark")
+_base48 = dict(wavelength=193.0, na=1.35, n_medium=1.44, sigma_out=0.70,
+               defocus=0.0, n_resist=1.70)
+for _key48, _bad48 in (("polarization", "te"),
+                       ("source_shape", "Annular"),
+                       ("source_shape", "ANNULAR"),
+                       ("source_shape", "octupole")):
+    try:
+        _IM46.aerial_image(_g48, _m48, **_base48, **{_key48: _bad48})
+        _raised48 = False
+    except ValueError:
+        _raised48 = True
+    except Exception:
+        _raised48 = False
+    chk(_raised48, f"{_key48}={_bad48!r} 를 ValueError 로 막는다")
+try:
+    _MK46.line_space(_g48, duty=0.5, polarity="dark", mask_type="Binary")
+    _raised48 = False
+except ValueError:
+    _raised48 = True
+chk(_raised48, "mask_type='Binary' 를 ValueError 로 막는다")
+# 허용값은 전부 통과해야 한다. 막는 것만 확인하면 과잉 차단을 놓친다.
+for _sh48 in _IM46.SOURCE_SHAPES:
+    try:
+        _IM46.aerial_image(_g48, _m48, **_base48, source_shape=_sh48,
+                           pole_offset=0.75, pole_radius=0.15)
+        _ok48 = True
+    except Exception as _e48:
+        _ok48 = False
+    chk(_ok48, f"허용값 source_shape={_sh48!r} 은 그대로 통과한다")
+chk(set(_IM46.SOURCE_SHAPES) == {"conventional", "annular", "dipole",
+                                 "quadrupole"},
+    "SOURCE_SHAPES 가 데이터셋의 SOURCE_CODES 와 같은 집합이다",
+    f"{_IM46.SOURCE_SHAPES} vs {DS.SOURCE_CODES}")
+chk(set(_IM46.SOURCE_SHAPES) == set(DS.SOURCE_CODES),
+    "두 목록이 실제로 같은 집합이다 (한쪽에만 형상이 생기면 조용히 갈린다)")
+
+
+# ---------------------------------------------------------------------------
+head(49, "그림의 축 방향과 (노광량, 초점) 색인 순서")
+
+# 왜 이 사례가 필요한가 : 117 번을 고치면서 '숫자는 다 맞는데 그림만 틀린'
+# 자리를 전수로 훑었다. 여기 모은 것은 전부 **뒤집어도 요약 숫자가 같은**
+# 자리다. window_map 이 적는 '통과 N / M 칸' 은 위아래로 뒤집어도 그대로고,
+# 23 번 (사) 가 센 사각형 개수도 그렇다.
+import re as _re49
+
+
+def _rects49(svg):
+    return [(float(x), float(y)) for x, y in _re49.findall(
+        r'<rect x="([\d.]+)" y="([\d.]+)"[^>]*opacity="\.40"', svg)]
+
+
+_dz49 = np.linspace(-200.0, 200.0, 5)
+_dr49 = np.array([0.8, 0.9, 1.0, 1.1, 1.2])
+_lo49 = np.zeros((5, 5), bool); _lo49[0, :] = True
+_hi49 = np.zeros((5, 5), bool); _hi49[-1, :] = True
+_le49 = np.zeros((5, 5), bool); _le49[:, 0] = True
+_ri49 = np.zeros((5, 5), bool); _ri49[:, -1] = True
+_y_lo49 = _rects49(_CH45.window_map(_lo49, _dz49, _dr49))[0][1]
+_y_hi49 = _rects49(_CH45.window_map(_hi49, _dz49, _dr49))[0][1]
+_x_le49 = _rects49(_CH45.window_map(_le49, _dz49, _dr49))[0][0]
+_x_ri49 = _rects49(_CH45.window_map(_ri49, _dz49, _dr49))[0][0]
+chk(_y_lo49 > _y_hi49, "window_map : 낮은 노광량이 아래쪽",
+    f"y {_y_lo49:.1f} vs {_y_hi49:.1f}")
+chk(_x_le49 < _x_ri49, "window_map : 음의 defocus 가 왼쪽",
+    f"x {_x_le49:.1f} vs {_x_ri49:.1f}")
+chk(int(_lo49.sum()) == int(_lo49[::-1].sum()) == int(_lo49[:, ::-1].sum()),
+    "'통과 N / M 칸' 은 뒤집어도 같다 (그래서 위 두 검사가 필요하다)")
+
+# (노광량, 초점) 색인 순서. 정사각 행렬로 재면 전치가 모양으로 안 걸리므로
+# 비정사각으로 본다.
+_pw49 = np.zeros((5, 9), bool)
+_fe49 = _pw49.copy(); _fe49[2, 0] = True        # 초점 끝열
+_de49 = _pw49.copy(); _de49[0, 4] = True        # 노광량 끝행
+_s149 = _PR46.window_saturated(_fe49)
+_s249 = _PR46.window_saturated(_de49)
+chk(_s149["focus_edge"] and not _s149["dose_edge"],
+    "window_saturated : 초점 끝열만 켜면 focus_edge 만 뜬다", str(_s149))
+chk(_s249["dose_edge"] and not _s249["focus_edge"],
+    "window_saturated : 노광량 끝행만 켜면 dose_edge 만 뜬다", str(_s249))
+_s1t49 = _PR46.window_saturated(_fe49.T)
+chk(_s1t49["dose_edge"] and not _s1t49["focus_edge"],
+    "음성 대조 : 전치하면 두 깃발이 뒤바뀐다 (검사가 전치를 본다)",
+    str(_s1t49))
+
+# el_dof_curve 가 어느 축으로 DOF 를 세는가. 정사각 격자로 재면 전치가
+# 모양으로 안 걸리므로 (노광량 5, 초점 9) 로 본다.
+_dzw49 = np.linspace(-200.0, 200.0, 9)
+_wide49 = np.zeros((5, 9), bool); _wide49[2, :] = True
+_tall49 = np.zeros((5, 9), bool); _tall49[:, 4] = True
+_cw49 = _PR46.el_dof_curve(_wide49, _dr49, _dzw49)
+_ct49 = _PR46.el_dof_curve(_tall49, _dr49, _dzw49)
+chk(bool(_cw49) and abs(_cw49[0]["dof"] - (_dzw49[-1] - _dzw49[0])) < 1e-6,
+    "el_dof_curve : 한 노광량 행 전구간 통과 -> DOF 가 초점 전폭",
+    f"{_cw49[0]['dof']:.1f} nm")
+chk(_ct49 == [],
+    "음성 대조 : 초점 한 점만 통과하면 곡선이 빈다 (축을 바꿔 세지 않는다)",
+    f"{len(_ct49)} 점")
+chk(_PR46.dof_at_el([], 10.0) == 0.0
+    and _PR46.dof_bracket_at_el([], 10.0) == (0.0, 0.0),
+    "빈 곡선을 소비하는 쪽이 터지지 않는다")
+
+# 규격 경계의 등호. 경계값을 빼면 통과 칸이 조용히 줄고, 넣으면 늘어난다.
+_edge49 = np.array([[90.0, 110.0, 89.999, 110.001, np.nan]])
+_pwe49 = _PR46.process_window(_edge49, 100.0, 0.10)
+chk(_pwe49[0, 0] and _pwe49[0, 1],
+    "process_window : 규격 경계값을 포함한다 (>= / <=)")
+chk(not _pwe49[0, 2] and not _pwe49[0, 3],
+    "process_window : 경계 바로 밖은 제외한다")
+chk(not _pwe49[0, 4], "process_window : NaN(미형성)은 통과가 아니다")
+
+
+
+
+# ---------------------------------------------------------------------------
+head(50, "선택형 문자열 인자가 **전부** 모르는 값을 막는가 (톤이 빠져 있었다)")
+
+# 왜 이 사례가 필요한가 : 120 번에서 `source_shape` 만 검증이 없는 것이
+# 드러나서 같은 부류를 전수로 훑었다. 네 개가 더 나왔고 **떨어지는 방향이
+# 전부 '뜻한 것의 반대'** 였다. `tone` 은 `if tone == TONE_BRIGHT: ... else:`
+# 이므로 'Bright' 오타가 조용히 dark 톤이 된다. 이 축은 115·117 번이 다룬
+# 그 축이고 숫자는 전부 정상으로 보인다. `source_integration` 은
+# `"exact"` 라고 적으면 정확 경로를 강제하는 뜻으로 읽히는데 실제로는
+# 그 반대인 Abbe 가 돌았다.
+from litho import resist as RS
+from litho import stochastic as _ST50
+
+_g50 = _G46.build_grid(pitch=160.0, n_periods=8, dx_target=0.5)
+_m50 = _MK46.line_space(_g50, duty=0.50, polarity="clear")
+_I50 = np.asarray(_IM46.aerial_image(
+    _g50, _m50, wavelength=193.0, na=1.35, n_medium=1.44,
+    sigma_out=0.70)).real
+_f50 = np.tile(_I50[: _I50.size // 8], (8, 1))
+_BAD50 = "거짓된값_xyz"
+
+_TRIALS50 = [
+    ("imaging.aerial_image polarization",
+     lambda v: _IM46.aerial_image(_g50, _m50, wavelength=193.0, na=1.35,
+                                  n_medium=1.44, sigma_out=0.7,
+                                  polarization=v), _IM46.POLARIZATIONS),
+    ("imaging.aerial_image source_shape",
+     lambda v: _IM46.aerial_image(_g50, _m50, wavelength=193.0, na=1.35,
+                                  n_medium=1.44, sigma_out=0.7,
+                                  source_shape=v), _IM46.SOURCE_SHAPES),
+    ("imaging.aerial_image source_integration",
+     lambda v: _IM46.aerial_image(_g50, _m50, wavelength=193.0, na=1.35,
+                                  n_medium=1.44, sigma_out=0.7,
+                                  source_integration=v),
+     _IM46.SOURCE_INTEGRATIONS),
+    ("mask.line_space mask_type",
+     lambda v: _MK46.line_space(_g50, duty=0.5, mask_type=v),
+     _MK46.MASK_TYPES),
+    ("mask.line_space polarity",
+     lambda v: _MK46.line_space(_g50, duty=0.5, polarity=v),
+     (_MK46.POLARITY_CLEAR, _MK46.POLARITY_DARK)),
+    ("mask.background_amplitude mask_type",
+     lambda v: _MK46.background_amplitude(v), _MK46.MASK_TYPES),
+    ("resist.resist_profile tone",
+     lambda v: RS.resist_profile(_I50, 0.30, v), RS.TONES),
+    ("resist.extract_cd tone",
+     lambda v: RS.extract_cd(_g50.x, _I50, 0.30, v, max_width=160.0),
+     RS.TONES),
+    ("resist.extract_cd interp",
+     lambda v: RS.extract_cd(_g50.x, _I50, 0.30, RS.TONE_BRIGHT,
+                             max_width=160.0, interp=v), RS.INTERPS),
+    ("resist.cd_vs_dose tone",
+     lambda v: RS.cd_vs_dose(_g50.x, _I50, 0.30, np.array([1.0]), v,
+                             max_width=160.0), RS.TONES),
+    ("process.cd_matrix tone",
+     lambda v: _PR46.cd_matrix(_g50, _I50[None, :], np.array([1.0]), 0.30, v,
+                               max_width=160.0), RS.TONES),
+    ("process.dose_to_size tone",
+     lambda v: _PR46.dose_to_size(_g50, _I50, 80.0, 0.30, v,
+                                  max_width=160.0), RS.TONES),
+    ("stochastic.edge_positions tone",
+     lambda v: _ST50.edge_positions(_g50.x[: _f50.shape[1]], _f50, 0.30,
+                                    tone=v), RS.TONES),
+    ("stochastic.edge_positions side",
+     lambda v: _ST50.edge_positions(_g50.x[: _f50.shape[1]], _f50, 0.30,
+                                    side=v), _ST50.SIDES),
+    ("stochastic.edge_positions interp",
+     lambda v: _ST50.edge_positions(_g50.x[: _f50.shape[1]], _f50, 0.30,
+                                    interp=v), RS.INTERPS),
+]
+for _name50, _call50, _allowed50 in _TRIALS50:
+    try:
+        _call50(_BAD50)
+        _blocked50 = False
+    except ValueError:
+        _blocked50 = True
+    except Exception:
+        _blocked50 = False
+    chk(_blocked50, f"{_name50} : 모르는 값을 ValueError 로 막는다",
+        "조용히 넘어가면 뜻한 것의 반대가 돈다")
+    # 허용값은 전부 통과해야 한다. 막는 것만 보면 과잉 차단을 놓친다.
+    _okall50 = True
+    for _v50 in _allowed50:
+        try:
+            _call50(_v50)
+        except Exception:
+            _okall50 = False
+    chk(_okall50,
+        f"{_name50} : 허용값 {len(_allowed50)} 개 전부 통과한다")
+
+# 톤 규약이 한 곳에만 사는가. 여러 곳에 베껴 적으면 또 갈라진다.
+chk(RS.TONES == (RS.TONE_BRIGHT, RS.TONE_DARK), "resist.TONES 가 두 값이다",
+    str(RS.TONES))
+chk(_ST50.RS.check_tone is RS.check_tone,
+    "stochastic 이 resist 의 check_tone 을 그대로 쓴다 (규약이 한 곳)")
+
+
+# ---------------------------------------------------------------------------
+head(51, "같은 값을 두 방법으로 구하는 자리가 서로 맞는가")
+
+# 왜 이 사례가 필요한가 : 121 번에서 정확 구적과 Abbe 가 서로 맞는지
+# 아무도 재지 않아 산문이 코드와 반대로 적혀 있었다. 같은 양을 두 방법으로
+# 구하는 자리를 전수로 찾아 대조한다. 한쪽만 고쳐져 있으면 여기서 걸린다.
+from litho import optics as _OP51
+
+# (가) 근축 DOF 식과 고NA DOF 식. k3 = k2/2 가 '두 식이 근축에서 같아지는
+#      유일한 관계' 라고 optics.k3_from_k2 가 주장한다. 그 주장을 잰다.
+_ratios51 = []
+for _na51 in (0.4, 0.2, 0.1, 0.05, 0.02, 0.01):
+    _a51 = _OP51.dof_paraxial(1.0, 193.0, _na51, 1.0)
+    _b51 = _OP51.dof_high_na(_OP51.k3_from_k2(1.0), 193.0, _na51, 1.0)
+    _ratios51.append(_b51 / _a51)
+chk(abs(_ratios51[-1] - 1.0) < 2e-4,
+    "NA -> 0 에서 두 DOF 식의 비가 1 로 간다",
+    f"NA 0.01 에서 {_ratios51[-1]:.6f}")
+chk(all(abs(_ratios51[i] - 1.0) > abs(_ratios51[i + 1] - 1.0)
+        for i in range(len(_ratios51) - 1)),
+    "NA 를 줄이면 그 비가 단조로 1 에 가까워진다")
+chk(all(v < 1.0 for v in _ratios51),
+    "실사용 NA 에서 고NA 식이 더 작다 (근축식은 DOF 를 과대평가)",
+    f"NA 0.4 에서 비 {_ratios51[0]:.6f}")
+
+# (나) 해석 해상 한계식과 측정 해상 한계의 왕복.
+for _na51 in (0.60, 0.93, 1.35):
+    _r51 = _PR46.find_resolution_limit(
+        193.0, _na51, n_medium=1.44 if _na51 > 1 else 1.0, sigma_out=0.7,
+        contrast_min=0.10, n_periods=4, dx_target=1.0, n_source_grid=21)
+    _back51 = _OP51.half_pitch_limit(_r51["k1"], 193.0, _na51)
+    chk(np.isfinite(_r51["k1"])
+        and abs(_back51 - _r51["half_pitch"]) < 1e-6,
+        f"NA {_na51:4.2f} : 측정 k1 을 해석식에 넣으면 같은 half-pitch",
+        f"{_back51:.4f} vs {_r51['half_pitch']:.4f} nm")
+
+# (다) DOF 세 함수가 서로 모순되지 않는가. 무작위 창으로 본다.
+_rng51 = np.random.default_rng(0)
+_dz51 = np.linspace(-300.0, 300.0, 25)
+_dr51 = np.linspace(0.8, 1.2, 25)
+_bad51 = []
+for _ in range(40):
+    _pw51 = np.zeros((25, 25), bool)
+    _i51 = int(_rng51.integers(0, 18)); _h51 = int(_rng51.integers(2, 8))
+    _j51 = int(_rng51.integers(0, 15)); _w51 = int(_rng51.integers(2, 11))
+    _pw51[_i51:_i51 + _h51, _j51:_j51 + _w51] = True
+    _cur51 = _PR46.el_dof_curve(_pw51, _dr51, _dz51)
+    if not _cur51:
+        continue
+    _lo51, _hi51 = _PR46.dof_bracket_at_el(_cur51, 10.0)
+    _at51 = _PR46.dof_at_el(_cur51, 10.0)
+    if not (_lo51 <= _hi51 + 1e-9 and _lo51 - 1e-9 <= _at51 <= _hi51 + 1e-9):
+        _bad51.append((_at51, _lo51, _hi51))
+chk(not _bad51,
+    "무작위 40 개 창에서 dof_at_el 이 항상 (하한, 상한) 안에 있다",
+    str(_bad51[:2]))
+
+# (라) CD 를 재는 두 경로와 노광량의 두 표현.
+_mat51 = _PR46.cd_matrix(_g50, _I50[None, :], np.array([0.85, 1.0, 1.1]),
+                         0.30, RS.TONE_BRIGHT, max_width=160.0)
+_one51 = [RS.extract_cd(_g50.x, _I50 * d, 0.30, RS.TONE_BRIGHT,
+                        max_width=160.0)["cd"]
+          for d in (0.85, 1.0, 1.1)]
+chk(max(abs(float(_mat51[k, 0]) - float(_one51[k])) for k in range(3)) < 1e-9,
+    "행렬 경로와 단일 프로파일 경로의 CD 가 같다")
+_a51 = RS.extract_cd(_g50.x, _I50 * 1.37, 0.30, RS.TONE_BRIGHT,
+                     max_width=160.0)["cd"]
+_b51 = RS.extract_cd(_g50.x, _I50, 0.30 / 1.37, RS.TONE_BRIGHT,
+                     max_width=160.0)["cd"]
+chk(abs(_a51 - _b51) < 1e-6,
+    "노광량을 상에 곱하는 것과 문턱을 나누는 것이 같다",
+    f"{_a51:.6f} vs {_b51:.6f} nm")
+for _tgt51 in (70.0, 80.0, 90.0):
+    _e51 = _PR46.dose_to_size(_g50, _I50, _tgt51, 0.30, RS.TONE_BRIGHT,
+                              max_width=160.0)
+    _bk51 = RS.extract_cd(_g50.x, _I50 * float(_e51), 0.30, RS.TONE_BRIGHT,
+                          max_width=160.0)["cd"]
+    chk(abs(_bk51 - _tgt51) < 1e-3,
+        f"dose_to_size 왕복 : 목표 {_tgt51:.0f} nm 가 다시 나온다",
+        f"E_op {float(_e51):.6f} -> CD {_bk51:.4f} nm")
+
+# (마) "선별은 스칼라라 TE 보다 8 % 이내로 낙관" 이라는 산문 주장.
+#      이것이 형성 분류기의 낙관 방향 근거다(108 번). 산문만 두면 낡는다.
+_rng51b = np.random.default_rng(7)
+_rels51 = []
+for _ in range(24):
+    _sp51 = DS.SampleSpec(
+        pitch=float(_rng51b.uniform(100, 400)),
+        duty=float(_rng51b.uniform(.3, .7)),
+        na=float(_rng51b.uniform(.90, 1.35)),
+        sigma_out=float(_rng51b.uniform(.4, .9)),
+        flare=float(_rng51b.uniform(0, .05)),
+        msd_nm=float(_rng51b.uniform(0, 6)),
+        n_periods=4, dx_target=1.0, n_source_grid=21,
+        polarization="TE", mask_type="binary",
+        source_shape="conventional")
+    try:
+        _f51 = CP13.screen_condition(_sp51, fast=True)
+        _v51 = CP13.screen_condition(_sp51, fast=False)
+    except Exception:
+        continue
+    if np.isfinite(_f51.get("nils", np.nan)) and np.isfinite(
+            _v51.get("nils", np.nan)):
+        _rels51.append((_f51["nils"] - _v51["nils"]) / _v51["nils"])
+_arr51 = np.array(_rels51)
+chk(_arr51.size >= 15, "선별 대조 표본이 15 개 이상 모였다",
+    f"{_arr51.size} 개")
+chk(_arr51.size > 0 and np.abs(_arr51).max() <= 0.08,
+    "스칼라 선별이 TE 대비 8 % 이내다 (산문 주장)",
+    f"최대 절대 상대차 {np.abs(_arr51).max():.4%}")
+chk(_arr51.size > 0 and (_arr51 > 0).all(),
+    "그 치우침이 **낙관 한 방향**이다 (통과시킬 것을 떨구지 않는다)",
+    f"음수 {int((_arr51 <= 0).sum())} / {_arr51.size}")
+
+
+# ---------------------------------------------------------------------------
+head(52, "단위 : 같은 양을 비율과 nm 로 섞어 넘기지 않는가")
+
+# 왜 이 사례가 필요한가 : 119 번에서 같은 그림의 노광량이 한쪽은 절대,
+# 한쪽은 상대였다. 125 번에서는 같은 이름 `tol` 이 비율(process·splitting)과
+# nm(charts) 두 뜻으로 쓰이고 있었다. 값은 호출부가 변환해 맞았지만
+# 이름이 단위를 말하지 않으면 섞인다.
+_cd52 = np.array([[100.0, 95.0, 85.0]])
+chk(list(_PR46.process_window(_cd52, 100.0, 0.10)[0]) == [True, True, False]
+    and list(_PR46.process_window(_cd52, 100.0, 10.0)[0])
+    == [True, True, True],
+    "process_window 의 셋째 인자는 **비율**이다 (음성 대조 포함)")
+_svg52 = _CH45.bossung(np.linspace(-100.0, 100.0, 5),
+                       np.linspace(0.8, 1.2, 5),
+                       np.full((5, 5), 100.0), 100.0, 10.0)
+chk("규격 ±10 nm" in _svg52,
+    "charts.bossung 의 셋째 인자는 **nm** 이다 (그림에 nm 로 찍힌다)")
+chk("tol_nm" in _CH45.bossung.__code__.co_varnames,
+    "그 인자의 이름에 단위가 들어 있다 (tol_nm)",
+    str([v for v in _CH45.bossung.__code__.co_varnames[:6]]))
+from litho import splitting as _SPL52
+chk("tol_frac" in _SPL52.confusion_set.__code__.co_varnames,
+    "splitting 쪽도 이름에 단위가 들어 있다 (tol_frac)")
+
+# 호출부가 실제로 옳은 단위를 넘기는가. 구문 나무로 본다.
+_calls52 = {}
+for _c52 in _ast23.walk(_t23):
+    if isinstance(_c52, _ast23.Call) and isinstance(_c52.func,
+                                                    _ast23.Attribute):
+        _calls52.setdefault(_c52.func.attr, []).append(_c52)
+_bos52 = _calls52.get("bossung", [])
+_wm52 = _calls52.get("window_map", [])
+chk(len(_bos52) == 1 and len(_wm52) == 1,
+    "화면이 두 그림을 각각 한 곳에서 그린다",
+    f"bossung {len(_bos52)} · window_map {len(_wm52)}")
+chk(bool(_bos52) and isinstance(_bos52[0].args[4], _ast23.BinOp)
+    and isinstance(_bos52[0].args[4].op, _ast23.Mult),
+    "화면이 bossung 에 공차를 **곱해서**(nm 로) 넘긴다",
+    _ast23.unparse(_bos52[0].args[4]) if _bos52 else "없음")
+
+
+def _is_div52(nd):
+    return isinstance(nd, _ast23.BinOp) and isinstance(nd.op, _ast23.Div)
+
+
+chk(bool(_bos52) and bool(_wm52) and _is_div52(_bos52[0].args[1])
+    and _is_div52(_wm52[0].args[2]),
+    "두 그림이 **같은 단위**(상대 노광량)를 받는다",
+    "한쪽만 절대였던 것이 119 번이다")
+
+# EL 은 퍼센트다. 비율로 넣으면 다른 값이 나온다.
+_cur52 = [{"el": 0.0, "dof": 300.0}, {"el": 10.0, "dof": 200.0},
+          {"el": 20.0, "dof": 100.0}]
+chk(abs(_PR46.dof_at_el(_cur52, 10.0) - 200.0) < 1e-9,
+    "dof_at_el 의 el_target 은 **퍼센트**다 (10.0 = 10 %)")
+chk(abs(_PR46.dof_at_el(_cur52, 0.10) - 200.0) > 50.0,
+    "음성 대조 : 0.10 을 넣으면 0.1 % 로 읽혀 다른 값이 나온다",
+    f"{_PR46.dof_at_el(_cur52, 0.10):.1f} nm")
+_el52 = _PR46.el_dof_curve(np.ones((3, 5), bool), np.array([0.9, 1.0, 1.1]),
+                           np.linspace(-100.0, 100.0, 5))
+chk(any(abs(r["el"] - 20.0) < 1e-6 for r in _el52),
+    "el_dof_curve 가 내놓는 el 도 퍼센트다",
+    f"0.9~1.1 -> EL {max(r['el'] for r in _el52):.1f} %")
+
+
+# ---------------------------------------------------------------------------
+head(53, "극단 입력에서 '그럴듯한 틀린 수' 를 주지 않는가")
+
+# 왜 이 사례가 필요한가 : 막는 것도 NaN 을 주는 것도 정직하다. 고장은
+# **그럴듯한 수**를 주는 것뿐이다. 126 번에서 22 가지를 훑어 그런 자리가
+# 0 이었고, 그 사실을 고정해 둔다. 여기서 깨지면 누군가 '빈 입력에 0 을
+# 돌려주도록' 고친 것이다. 0 은 그럴듯하고 틀리다.
+chk(not RS.extract_cd(_g50.x, np.zeros_like(_I50), 0.30, RS.TONE_BRIGHT,
+                      max_width=160.0)["formed"],
+    "상이 전부 0 이면 미형성이다 (CD 0 을 주지 않는다)")
+chk(not RS.extract_cd(_g50.x, np.ones_like(_I50), 0.30, RS.TONE_BRIGHT,
+                      max_width=160.0)["formed"],
+    "전부 문턱 위면 병합으로 보아 미형성이다")
+chk(not np.isfinite(_PR46.dose_to_size(_g50, _I50, 500.0, 0.30,
+                                       RS.TONE_BRIGHT, max_width=160.0)),
+    "닿을 수 없는 목표 CD 에는 NaN 을 준다 (가장 가까운 값을 주지 않는다)")
+chk(not np.isfinite(_PR46.dose_to_size(_g50, _I50, 0.0, 0.30,
+                                       RS.TONE_BRIGHT, max_width=160.0)),
+    "목표 CD 0 에도 NaN 을 준다")
+chk(_PR46.total_window([{"el": 0.0, "dof": 300.0}]) == 0.0,
+    "곡선 점이 하나면 면적 0 이다 (한 점으로 면적을 만들지 않는다)")
+chk(not _PR46.process_window(np.array([[100.0]]), 100.0, -0.10)[0, 0],
+    "공차가 음수면 통과 칸이 없다")
+chk(_PR46.el_dof_curve(np.zeros((5, 5), bool), _dr51[:5], _dz51[:5]) == [],
+    "통과 칸이 0 이면 곡선이 빈다")
+chk(_PR46.dof_bracket_at_el([], 10.0) == (0.0, 0.0),
+    "빈 곡선의 구간은 (0, 0) 이다")
+chk(_PR46.cd_matrix(_g50, _I50[None, :], np.array([]), 0.30,
+                    RS.TONE_BRIGHT, max_width=160.0).shape == (0, 1),
+    "노광량 목록이 비면 행 0 개 행렬을 준다")
+# 그림 쪽 : 형제 함수가 같은 규약으로 답하는가 (126 번)
+chk("그릴 자료가 없습니다" in _CH45.strip(np.array([]), 160.0),
+    "charts.strip 이 빈 배열에 안내문을 그린다 (예외를 던지지 않는다)")
+chk("그릴 자료가 없습니다" in _CH45.strip(np.full(8, np.nan), 160.0),
+    "charts.strip 이 전부 NaN 에도 안내문을 그린다")
+chk("그릴 자료가 없습니다" in _CH45.bossung(
+    np.linspace(-100.0, 100.0, 5), np.linspace(0.8, 1.2, 5),
+    np.full((5, 5), np.nan), 100.0, 7.0),
+    "charts.bossung 도 같은 안내문을 쓴다 (형제 규약이 같다)")
+chk("통과 0 / 9 칸" in _CH45.window_map(
+    np.zeros((3, 3), bool), np.linspace(-1.0, 1.0, 3),
+    np.linspace(0.9, 1.1, 3)),
+    "charts.window_map 이 통과 0 칸을 숨기지 않고 적는다")
+# NaN 하나가 보간을 조용히 내려앉히는 것은 **고치지 않고 측정만** 했다.
+# 그 크기를 고정해 둔다. 커지면 막아야 한다는 신호다.
+_sp53 = RS.extract_cd(_g50.x, _I50, 0.30, RS.TONE_BRIGHT,
+                      max_width=160.0)["cd"]
+_li53 = RS.extract_cd(_g50.x, _I50, 0.30, RS.TONE_BRIGHT, max_width=160.0,
+                      interp="linear")["cd"]
+_J53 = _I50.copy(); _J53[5] = np.nan
+_nn53 = RS.extract_cd(_g50.x, _J53, 0.30, RS.TONE_BRIGHT,
+                      max_width=160.0)["cd"]
+chk(abs(_nn53 - _li53) < 1e-12,
+    "NaN 이 섞이면 대역제한 보간이 선형보간으로 내려앉는다 (알려진 거동)",
+    f"NaN {_nn53:.8f} == linear {_li53:.8f}")
+chk(abs(_nn53 - _sp53) < 1e-3,
+    "그 차이가 1e-03 nm 보다 작다 (커지면 입구에서 막아야 한다)",
+    f"{abs(_nn53 - _sp53):.3e} nm")
+
+
 print(f"\n{'=' * 78}")
 # `run_all_checks.py` 가 ' 결과: p/t 통과' 를 정규식으로 찾아 회귀 케이스
 # 합계를 낸다. 이 줄의 형식을 바꾸면 합계에 **0 으로** 들어가고, 문서에 적힌
@@ -3191,10 +3965,11 @@ print("""
    해석      Case 3, 5, 8, 9, 10, 12, 14, 15, 16, 18 — 측정 자체가 뜻을
              갖는 조건.
              음성 대조가 있다.
-   불변량    Case 1, 2, 4, 6, 7, 11, 13, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43 — 코드가 지켜야 하는 관계.
+   불변량    Case 1, 2, 4, 6, 7, 11, 13, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53 — 코드가 지켜야
+       하는 관계.
              Case 24 는 모형 파일 없이 번들을 손으로 만들어 관문을 잰다.\n             Case 11 의 784 조합과 Case 13 의 예산 왕복은 이론값·닫힌
              꼴과의 **정확** 대조다(시뮬레이션이 아니다).
-   -> 43 개 가운데 40 개는 **실제로 한 번 틀렸던 것**이다. 35 번과 37 번 (나) 는 아직
+   -> 53 개 가운데 48 개는 **실제로 한 번 틀렸던 것**이다. 35 번과 37 번 (나) 는 아직
       틀린 적이 없다. 35 번은 110 번과 **같은 종류의 이음매**(앱과 추천기가
       같은 이름을 서로 다르게 적는 것)를, 37 번 (나) 는 화면을 옮길 때 조건이
       말없이 사라지는 것을 막으려고 넣었다. 추측으로 넣은
